@@ -70,7 +70,9 @@ def main():
                 t0 = time.time()
                 src = os.path.join(work, "in." + (f["key"].rsplit(".", 1)[-1] or "mp4"))
                 download(f, src)
-                outs = edit.build(src, os.path.join(work, "out"))
+                info = {"name": f.get("name"), "city": f.get("city"),
+                        "institution": f.get("institution") or f.get("school")}
+                outs = edit.build(src, os.path.join(work, "out"), info)
                 for name, p in outs.items():
                     with open(p, "rb") as fh:
                         data = fh.read()

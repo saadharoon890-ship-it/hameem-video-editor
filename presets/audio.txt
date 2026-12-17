@@ -1,2 +1,0 @@
-# Audio effect for every video. Empty = the voice is left exactly as recorded.
-# Will be set from the reference recitation Saad chose.
