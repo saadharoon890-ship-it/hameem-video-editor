@@ -118,70 +118,148 @@ def logo(fmt, W, H, out):
     return int(W * L["logo_xy"][0] - canvas.width + pad), int(H * L["logo_xy"][1] - pad)
 
 
-def tag(fmt, W, H, line1, line2, out, theme="dark", style1="name"):
-    """Embossed bar. line1 big, line2 smaller (Nastaliq). Same size every time. Returns (x, y, w, side)."""
-    T = THEMES[theme]; L = LAYOUT[fmt]
-    s = 2
-    w, h = int(W * L["tag_w"]) * s, int(H * L["tag_h"]) * s
-    sh = int(h * 0.16)                     # room for the drop shadow
-    r = int(h * 0.18)
-    img = Image.new("RGBA", (w + 2 * sh, h + 2 * sh), (0, 0, 0, 0))
-    # drop shadow
-    shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    ImageDraw.Draw(shadow).rounded_rectangle((sh, sh + sh // 3, sh + w, sh + h + sh // 3), r, fill=(0, 0, 0, 170))
-    img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(sh / 2.2)))
-    # body: gradient + pattern
+def bar_body(w, h, T, shadow):
+    """The embossed bar with gold edge, corner ornaments and faint Islamic pattern, with a soft drop shadow."""
+    r = int(h * 0.22)
+    img = Image.new("RGBA", (w + 2 * shadow, h + 2 * shadow), (0, 0, 0, 0))
+    sd = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ImageDraw.Draw(sd).rounded_rectangle((shadow, shadow + shadow // 3, shadow + w, shadow + h + shadow // 3), r, fill=(0, 0, 0, 160))
+    img = Image.alpha_composite(img, sd.filter(ImageFilter.GaussianBlur(shadow / 2.2)))
     body = vgrad(w, h, T["top"], T["bottom"])
-    body = Image.alpha_composite(body, star_pattern(w, h, int(h * 0.55), T["pattern"], T["pattern_a"]))
-    # emboss: light on top edge, dark on bottom edge
+    body = Image.alpha_composite(body, star_pattern(w, h, int(h * 0.62), T["pattern"], T["pattern_a"]))
     hi = Image.new("RGBA", (w, h), (0, 0, 0, 0)); hd = ImageDraw.Draw(hi)
-    for i in range(int(h * 0.12)):
-        a = int(70 * (1 - i / (h * 0.12)))
+    for i in range(max(1, int(h * 0.14))):
+        a = int(70 * (1 - i / (h * 0.14)))
         hd.line((0, i, w, i), fill=(255, 255, 255, a))
         hd.line((0, h - 1 - i, w, h - 1 - i), fill=(0, 0, 0, int(a * 1.2)))
     body = Image.alpha_composite(body, hi)
-    img.paste(body, (sh, sh), rmask(w, h, r))
+    img.paste(body, (shadow, shadow), rmask(w, h, r))
     d = ImageDraw.Draw(img)
-    # gold double edge
-    bw = max(3, int(h * 0.025))
-    d.rounded_rectangle((sh, sh, sh + w - 1, sh + h - 1), r, outline=T["edge"] + (255,), width=bw)
-    ins = int(h * 0.07)
-    d.rounded_rectangle((sh + ins, sh + ins, sh + w - 1 - ins, sh + h - 1 - ins), max(1, r - ins),
-                        outline=T["edge2"] + (150,), width=max(1, bw // 2))
-    # corner ornaments
-    o = int(h * 0.075); oc = T["edge"] + (255,)
-    for cx, cy, sx, sy in [(sh + ins * 1.9, sh + ins * 1.9, 1, 1), (sh + w - ins * 1.9, sh + ins * 1.9, -1, 1),
-                           (sh + ins * 1.9, sh + h - ins * 1.9, 1, -1), (sh + w - ins * 1.9, sh + h - ins * 1.9, -1, -1)]:
-        corner_ornament(d, cx, cy, o, sx, sy, oc)
-    # text
+    bw = max(2, int(h * 0.03))
+    d.rounded_rectangle((shadow, shadow, shadow + w - 1, shadow + h - 1), r, outline=T["edge"] + (255,), width=bw)
+    ins = int(h * 0.09)
+    d.rounded_rectangle((shadow + ins, shadow + ins, shadow + w - 1 - ins, shadow + h - 1 - ins), max(1, r - ins),
+                        outline=T["edge2"] + (140,), width=max(1, bw // 2))
+    o = int(h * 0.08)
+    for cx, cy, sx, sy in [(shadow + ins * 1.8, shadow + ins * 1.8, 1, 1), (shadow + w - ins * 1.8, shadow + ins * 1.8, -1, 1),
+                           (shadow + ins * 1.8, shadow + h - ins * 1.8, 1, -1), (shadow + w - ins * 1.8, shadow + h - ins * 1.8, -1, -1)]:
+        corner_ornament(d, cx, cy, o, sx, sy, T["edge"] + (255,))
+    return img
+
+
+def tag(rect, line1, line2, out, theme="dark", style1="name"):
+    """Lower-third sized to the real picture (rect = x, y, w, h of the video inside the frame).
+    One line: name (Riq'a), a small gold star, then city (Nastaliq), side by side; or one line of institution.
+    Same height, style and place on every video; the width follows the text, and the text always fits.
+    Returns (x, y, w, side)."""
+    T = THEMES[theme]
+    fx, fy, fw, fh = rect
+    s = 3
+    landscape = fw >= fh
+    h = int(max(fh * (0.115 if landscape else 0.075), 64)) * s
+    max_w = int(fw * (0.62 if landscape else 0.86)) * s
+    min_w = int(fw * (0.16 if landscape else 0.30)) * s
     rtl = is_urdu(line1) or is_urdu(line2)
-    side_pad = int(h * 0.42)
-    max_w = w - 2 * side_pad
+    probe = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+    pad = int(h * 0.50)
+    name_h, sub_h = int(h * 0.66), int(h * 0.54)
+    parts = [(line1, style1, T["name"], name_h if style1 == "name" else int(h * 0.60))]
     if line2:
-        rows = [(line1, style1, T["name"], 0.44), (line2, "sub", T["sub"], 0.30)]
+        parts.append(("*", "sep", T["edge"], 0))
+        parts.append((line2, "sub", T["sub"], sub_h))
+    sep_w = int(h * 0.55)
+    avail = max_w - 2 * pad - (sep_w if line2 else 0)
+    # shrink together until the whole line fits
+    scale = 1.0
+    while True:
+        fitted = []
+        for text, st, col, sz in parts:
+            if st == "sep":
+                fitted.append((text, st, col, None, None, None)); continue
+            f, dr = font(st, text, max(8, int(sz * scale)))
+            bb = probe.textbbox((0, 0), text, font=f, direction=dr)
+            fitted.append((text, st, col, f, dr, bb))
+        tw = sum(bb[2] - bb[0] for *_, bb in fitted if bb)
+        if tw <= avail or scale < 0.35:
+            break
+        scale -= 0.04
+    content = tw + (sep_w if line2 else 0)
+    w = max(min_w, min(max_w, content + 2 * pad))
+    shadow = int(h * 0.18)
+    img = bar_body(w, h, T, shadow)
+    d = ImageDraw.Draw(img)
+    cy = shadow + h // 2
+    order = fitted if not rtl else fitted  # RTL: first part on the right
+    x = shadow + w - pad if rtl else shadow + pad + (w - 2 * pad - content) // 2 * 0
+    if rtl:
+        x = shadow + w - pad - (w - 2 * pad - content) // 2
     else:
-        rows = [(line1, style1, T["name"], 0.50)]
-    gap = int(h * 0.03)
-    fitted = []
-    for text, st, col, frac in rows:
-        f, dr, b = fit(d, st, text, max_w, int(h * frac), int(h * frac * 1.25))
-        fitted.append((text, col, f, dr, b))
-    total = sum(b[3] - b[1] for *_, b in fitted) + gap * (len(fitted) - 1)
-    y = sh + (h - total) // 2
-    for i, (text, col, f, dr, b) in enumerate(fitted):
-        tw = b[2] - b[0]
-        x = sh + w - side_pad - tw if rtl else sh + side_pad
-        shade = (0, 0, 0, 150) if theme == "dark" else (255, 255, 255, 200)
-        d.text((x - b[0] + max(1, h // 90), y - b[1] + max(1, h // 70)), text, font=f, fill=shade, direction=dr)
-        d.text((x - b[0], y - b[1]), text, font=f, fill=col + (255,), direction=dr)
-        y += b[3] - b[1] + gap
-        if i == 0 and len(fitted) > 1:  # thin gold rule between name and city
-            pass
+        x = shadow + pad + (w - 2 * pad - content) // 2
+    shade = (0, 0, 0, 150) if theme == "dark" else (255, 255, 255, 210)
+    off = max(1, h // 60)
+    for text, st, col, f, dr, bb in order:
+        if st == "sep":
+            cx = x - sep_w // 2 if rtl else x + sep_w // 2
+            rr = h * 0.075
+            pts = [(cx + (rr if k % 2 == 0 else rr * 0.45) * math.cos(math.pi / 4 * k / 1), cy + (rr if k % 2 == 0 else rr * 0.45) * math.sin(math.pi / 4 * k / 1)) for k in range(8)]
+            d.polygon(pts, fill=col + (255,))
+            x = x - sep_w if rtl else x + sep_w
+            continue
+        tw_ = bb[2] - bb[0]
+        tx = x - tw_ if rtl else x
+        ty = cy - (bb[1] + bb[3]) // 2
+        d.text((tx - bb[0] + off, ty + off), text, font=f, fill=shade, direction=dr)
+        d.text((tx - bb[0], ty), text, font=f, fill=col + (255,), direction=dr)
+        x = x - tw_ if rtl else x + tw_
     img = img.resize((img.width // s, img.height // s), Image.LANCZOS)
     img.save(out)
-    margin = int(W * 0.045)
-    x = W - img.width - margin + sh // s if rtl else margin - sh // s
-    return x, int(H * L["tag_y"] - img.height / 2), img.width, ("right" if rtl else "left")
+    shadow //= s
+    margin = int(fw * 0.035)
+    bottom = fy + fh * (0.92 if landscape else 0.90)
+    x0 = fx + fw - margin - img.width + shadow if rtl else fx + margin - shadow
+    return int(x0), int(bottom - img.height + shadow), img.width, ("right" if rtl else "left")
+
+
+def logo_anim(rect, out_dir, fps=30, loop_s=6.0):
+    """Corner logo with gentle life: it floats slowly, breathes a little, and a gold shine sweeps across it
+    once every 6 seconds. Written as PNG frames (one loop). Returns (x, y, pattern)."""
+    fx, fy, fw, fh = rect
+    src = Image.open(os.path.join(HERE, "branding", "logo.png")).convert("RGBA")
+    lh = int(max(fh * 0.17, 60)); lw = int(src.width * lh / src.height)
+    base = src.resize((lw, lh), Image.LANCZOS)
+    pad = int(lh * 0.25)
+    Wc, Hc = lw + 2 * pad, lh + 2 * pad
+    alpha = base.split()[3]
+    os.makedirs(out_dir, exist_ok=True)
+    n = int(fps * loop_s)
+    for i in range(n):
+        t = i / fps
+        fr = Image.new("RGBA", (Wc, Hc), (0, 0, 0, 0))
+        sc = 1 + 0.025 * math.sin(2 * math.pi * t / loop_s)
+        dy = int(lh * 0.03 * math.sin(2 * math.pi * t / (loop_s / 2) + 1))
+        im = base
+        # shine: a soft light band moving across during the first 1.4 s of the loop
+        if t < 1.4:
+            band = Image.new("L", (lw, lh), 0); bd = ImageDraw.Draw(band)
+            pos = -lw * 0.6 + (lw * 2.2) * (t / 1.4)
+            bwid = lw * 0.35
+            for k in range(int(bwid)):
+                a = int(200 * math.sin(math.pi * k / bwid))
+                x = pos + k
+                bd.line((x, 0, x - lh * 0.5, lh), fill=a, width=2)
+            band = Image.composite(band, Image.new("L", (lw, lh), 0), alpha)
+            glow = Image.new("RGBA", (lw, lh), (255, 244, 214, 0)); glow.putalpha(band)
+            im = Image.alpha_composite(base.copy(), glow)
+        w2, h2 = int(lw * sc), int(lh * sc)
+        im = im.resize((w2, h2), Image.LANCZOS)
+        sh = Image.new("RGBA", (Wc, Hc), (0, 0, 0, 0))
+        sm = im.split()[3]
+        sh.paste((0, 0, 0, 170), ((Wc - w2) // 2, (Hc - h2) // 2 + dy + max(1, lh // 40)), sm)
+        fr = Image.alpha_composite(fr, sh.filter(ImageFilter.GaussianBlur(max(1, lh // 30))))
+        fr.alpha_composite(im, ((Wc - w2) // 2, (Hc - h2) // 2 + dy))
+        fr.save(os.path.join(out_dir, f"l{i:03d}.png"))
+    margin = int(fw * 0.03)
+    return int(fx + fw - margin - Wc + pad), int(fy + margin - pad), os.path.join(out_dir, "l%03d.png")
 
 
 INTRO = [("حٰمٓ اکیڈمی برائے مسابقاتِ اسلامیہ", "sub", "card_text", 0.075), ("مقابلۂ حفظِ قرآنِ کریم", "name", "card_sub", 0.06)]

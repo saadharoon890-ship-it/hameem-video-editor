@@ -45,6 +45,29 @@ def speech_start(src):
     return float(end.group(1)) if end else 0.0
 
 
+def source_size(src):
+    """Width and height of the picture as shown (phone rotation taken into account)."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                          "stream=width,height:stream_side_data=rotation:stream_tags=rotate", "-of", "json", src],
+                         capture_output=True, text=True).stdout
+    import json
+    st = (json.loads(out or "{}").get("streams") or [{}])[0]
+    w, h = st.get("width", 1080), st.get("height", 1920)
+    rot = 0
+    for sd in st.get("side_data_list", []) or []:
+        rot = int(sd.get("rotation", 0) or 0)
+    rot = rot or int((st.get("tags") or {}).get("rotate", 0) or 0)
+    return (h, w) if abs(rot) % 180 == 90 else (w, h)
+
+
+def picture_rect(src_wh, W, H):
+    """Where the recitation sits inside the W x H frame: (x, y, w, h)."""
+    sw, sh = src_wh
+    k = min(W / sw, H / sh)
+    fw, fh = int(sw * k), int(sh * k)
+    return (W - fw) // 2, (H - fh) // 2, fw, fh
+
+
 def duration(src):
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", src],
                          capture_output=True, text=True).stdout.strip()
@@ -55,10 +78,11 @@ def duration(src):
 
 
 def anim(idx, t0, length, x, y, w, side, W):
-    """Filter for a name tag: slides in from its side with a fade, stays, then fades out."""
+    """Filter for a name tag: glides a short way in from its side while fading in, stays, then fades out."""
     p = f"min(1,max(0,(t-{t0:.2f})/{SLIDE}))"
     off = f"(1-{p})*(1-{p})*(1-{p})"
-    xe = f"{x}+{off}*({W}-{x})" if side == "right" else f"{x}-{off}*({x}+{w})"
+    dist = int(w * 0.12)
+    xe = f"{x}+{off}*{dist}" if side == "right" else f"{x}-{off}*{dist}"
     pre = (f"[{idx}:v]format=rgba,fade=t=in:st=0:d={SLIDE}:alpha=1,"
            f"fade=t=out:st={length - FADE_OUT:.2f}:d={FADE_OUT}:alpha=1,setpts=PTS-STARTPTS+{t0:.2f}/TB")
     return pre, f"overlay=x='{xe}':y={y}:eof_action=pass:eval=frame"
@@ -128,6 +152,7 @@ def build(src, out_dir, info=None, theme="dark"):
     os.makedirs(work, exist_ok=True)
     color = preset("color.txt") or "null"
     dur = duration(src)
+    src_wh = source_size(src)
     t1 = speech_start(src) + TAG_DELAY
     if t1 + TAG1_LEN > dur:
         t1 = max(0.0, min(dur * 0.3, dur - TAG1_LEN - 1))
@@ -158,10 +183,12 @@ def build(src, out_dir, info=None, theme="dark"):
         g.append(f"[f{i}]scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos[fg{i}]")
         g.append(f"[bg{i}][fg{i}]overlay=(W-w)/2:(H-h)/2,setsar=1[c{i}]")
         cur = f"c{i}"
-        lx, ly = branding.logo(n, W, H, os.path.join(work, f"{n}-logo.png"))
-        li = add_input(os.path.join(work, f"{n}-logo.png"), dur)
-        g.append(f"[{li}:v]format=rgba,fade=t=in:st=0.3:d=0.8:alpha=1[lg{i}]")
-        g.append(f"[{cur}][lg{i}]overlay={lx}:{ly}:shortest=1[l{i}]")
+        rect = picture_rect(src_wh, W, H)
+        lx, ly, lpat = branding.logo_anim(rect, os.path.join(work, f"{n}-logo"))
+        li = sum(1 for a_ in inputs if a_ == "-i")
+        inputs.extend(["-stream_loop", "-1", "-framerate", "30", "-i", lpat])
+        g.append(f"[{li}:v]format=rgba,trim=duration={dur:.3f},fade=t=in:st=0.3:d=0.8:alpha=1[lg{i}]")
+        g.append(f"[{cur}][lg{i}]overlay={lx}:{ly}:eof_action=pass[l{i}]")
         cur = f"l{i}"
         tags = []
         if info.get("name"):
@@ -172,7 +199,7 @@ def build(src, out_dir, info=None, theme="dark"):
             if t0 + 1 > dur:
                 continue
             p = os.path.join(work, f"{n}-tag{k}.png")
-            x, y, w, side = branding.tag(n, W, H, a, b, p, theme, st)
+            x, y, w, side = branding.tag(rect, a, b, p, theme, st)
             ti = add_input(p, ln)
             pre, ov = anim(ti, t0, ln, x, y, w, side, W)
             g.append(f"{pre}[tg{i}{k}]")
