@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hameem Quran Competition: edit every new recitation video on the website.
 
-Runs on GitHub Actions. Needs two secrets: SITE (website address) and EDIT_KEY.
+Runs on GitHub Actions. Needs one secret: EDIT_KEY.
 For each waiting video: download it, make 3 copies with edit.py, upload them back to the
 website (the Drive script then moves them into "Hameem Competition - Edited"), mark it done.
 Logs show only the HQ number, never names or the key.
@@ -9,7 +9,7 @@ Logs show only the HQ number, never names or the key.
 import json, os, shutil, sys, tempfile, time, traceback, urllib.error, urllib.parse, urllib.request
 import edit
 
-SITE = os.environ["SITE"].rstrip("/")
+SITE = (os.environ.get("SITE") or "https://spring-cloud-41a3.saadharoon890.workers.dev").rstrip("/")
 KEY = os.environ["EDIT_KEY"]
 MAX_MINUTES = float(os.environ.get("MAX_MINUTES", "300"))
 CHUNK = 16 * 1024 * 1024

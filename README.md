@@ -16,4 +16,4 @@ The copies go back to the website, and the Google Drive script moves them into *
 - Name and logo overlay: put transparent PNGs `branding/youtube.png`, `branding/vertical.png`, `branding/feed.png`
 
 No videos, names or phone numbers are ever stored in this repository.
-Secrets: `SITE` (website address), `EDIT_KEY`.
+Secret: `EDIT_KEY` (from the website team). Optional `SITE` to use another address.
