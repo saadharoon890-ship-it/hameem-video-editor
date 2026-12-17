@@ -185,8 +185,7 @@ def tag(fmt, W, H, line1, line2, out, theme="dark", style1="name"):
 
 
 INTRO = [("حٰمٓ اکیڈمی برائے مسابقاتِ اسلامیہ", "sub", "card_text", 0.075), ("مقابلۂ حفظِ قرآنِ کریم", "name", "card_sub", 0.06)]
-OUTRO = [("اس تلاوت کو آگے شیئر کیجیے", "sub", "card_text", 0.07), ("اور ہمیں فالو کیجیے", "sub", "card_sub", 0.06),
-         ("www.hameemquran.com", "url", "card_url", 0.035)]
+OUTRO = [("FOLLOW FOR MORE", "name", "card_text", 0.06), ("www.hameemquran.com", "url", "card_url", 0.032)]
 
 
 def card_frames(W, H, rows, theme, seconds, fps=30):
