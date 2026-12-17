@@ -1,7 +1,8 @@
 name: Edit new recitation videos
 on:
-  schedule:
-    - cron: "*/15 * * * *"
+  # Paused by Saad until the new outro is ready. To turn on, add back:
+  # schedule:
+  #   - cron: "*/15 * * * *"
   workflow_dispatch:
 concurrency:
   group: edit-videos
