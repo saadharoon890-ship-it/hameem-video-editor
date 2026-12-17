@@ -12,7 +12,7 @@ Colour: presets/color.txt. Audio is never changed.
 12 s after the recitation starts, a bar with the name (Riq'a) and city (Nastaliq) slides in for 7 s,
 then a bar with the institution. Theme "dark" (navy) or "light" (ivory) from the website.
 """
-import os, re, shutil, subprocess, sys
+import math, os, re, shutil, subprocess, sys
 
 import branding
 
@@ -73,6 +73,25 @@ INTRO_S, OUTRO_S = 3.0, 4.0
 CARD_CACHE = os.path.join(HERE, ".cards")
 
 
+def typing_sound(path, times, seconds, rate=48000):
+    """Soft keyboard clicks at the given times (made here, no outside sound files). Only used in the outro."""
+    import random, struct, wave
+    random.seed(7)
+    buf = [0.0] * int(seconds * rate)
+    for t in times:
+        start = int(t * rate) + random.randint(-150, 150)
+        n = int(0.035 * rate)
+        amp = 0.32 + random.random() * 0.12
+        tone = 1800 + random.random() * 900
+        for i in range(n):
+            if 0 <= start + i < len(buf):
+                env = math.exp(-i / (rate * 0.004))
+                buf[start + i] += amp * env * (0.65 * (random.random() * 2 - 1) + 0.35 * math.sin(2 * math.pi * tone * i / rate))
+    with wave.open(path, "wb") as w:
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(rate)
+        w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (int(max(-1, min(1, x)) * 32767) for x in buf)))
+
+
 def card_clip(kind, fmt, theme):
     """Intro/outro clip for one format and theme, with a silent track. Made once, then reused."""
     W, H = FORMATS[fmt]
@@ -81,11 +100,18 @@ def card_clip(kind, fmt, theme):
     if os.path.exists(out):
         return out
     rows, secs = (branding.INTRO, INTRO_S) if kind == "intro" else (branding.OUTRO, OUTRO_S)
+    typing = kind == "outro"
+    if typing:
+        snd = out + ".wav"
+        typing_sound(snd, branding.type_times(rows), secs)
+        audio_in = ["-i", snd]
+    else:
+        audio_in = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
     p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
-                          "-r", "30", "-i", "-", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                          "-r", "30", "-i", "-", *audio_in,
                           "-t", f"{secs}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                           "-c:a", "aac", "-b:a", "192k", out + ".tmp.mp4"], stdin=subprocess.PIPE)
-    for fr in branding.card_frames(W, H, rows, theme, secs):
+    for fr in branding.card_frames(W, H, rows, theme, secs, typing=typing):
         p.stdin.write(fr.tobytes())
     p.stdin.close()
     if p.wait() != 0:

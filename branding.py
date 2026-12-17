@@ -188,8 +188,18 @@ INTRO = [("حٰمٓ اکیڈمی برائے مسابقاتِ اسلامیہ", "s
 OUTRO = [("FOLLOW FOR MORE", "name", "card_text", 0.06), ("www.hameemquran.com", "url", "card_url", 0.032)]
 
 
-def card_frames(W, H, rows, theme, seconds, fps=30):
-    """Yields RGB frames for an intro/outro: themed background with pattern, logo grows in with glow, text fades up."""
+TYPE_START, TYPE_STEP = 0.9, 0.075   # outro: first letter at 0.9 s, then one letter every 75 ms
+
+
+def type_times(rows):
+    """Times (s) at which each typed letter appears, for the typing sound."""
+    text = rows[0][0]
+    return [TYPE_START + i * TYPE_STEP for i, ch in enumerate(text) if ch != " "]
+
+
+def card_frames(W, H, rows, theme, seconds, fps=30, typing=False):
+    """Yields RGB frames for an intro/outro: themed background with pattern, logo grows in with glow, text fades up.
+    typing=True: the first line is typed letter by letter with a blinking cursor (outro)."""
     T = THEMES[theme]
     bg = vgrad(W, H, T["card_top"], T["card_bottom"])
     bg = Image.alpha_composite(bg, star_pattern(W, H, int(min(W, H) * 0.16), T["pattern"], T["pattern_a"] // 2 + 6))
@@ -207,15 +217,32 @@ def card_frames(W, H, rows, theme, seconds, fps=30):
     ly = int(H * (0.16 if H > W else 0.08))
     glow = Image.new("RGBA", (W, H), (0, 0, 0, 0)); glow.paste(T["edge"] + (140,), ((W - lg0.width) // 2, ly), lg0.split()[3])
     glow = glow.filter(ImageFilter.GaussianBlur(lh // 8))
-    # text layer
-    tl = Image.new("RGBA", (W, H), (0, 0, 0, 0)); td = ImageDraw.Draw(tl)
-    y = ly + lh + int(H * 0.05)
-    for text, st, colkey, frac in rows:
-        f, dr, b = fit(td, "sub" if st == "url" else st, text, int(W * 0.84), int(H * frac * 1.6), int(H * frac))
-        if st == "url":
-            f = ImageFont.truetype(F["latin2"], int(H * frac)); dr = "ltr"; b = td.textbbox((0, 0), text, font=f)
-        td.text(((W - (b[2] - b[0])) // 2 - b[0], y - b[1]), text, font=f, fill=T[colkey] + (255,), direction=dr)
-        y += b[3] - b[1] + int(H * 0.03)
+    # text layer(s)
+    def text_layer(rows_, upto=None, skip_first=False):
+        tl = Image.new("RGBA", (W, H), (0, 0, 0, 0)); td = ImageDraw.Draw(tl)
+        y = ly + lh + int(H * 0.05)
+        cursor = None
+        for ri, (text, st, colkey, frac) in enumerate(rows_):
+            f, dr, b = fit(td, "sub" if st == "url" else st, text, int(W * 0.84), int(H * frac * 1.6), int(H * frac))
+            if st == "url":
+                f = ImageFont.truetype(F["latin2"], int(H * frac)); dr = "ltr"; b = td.textbbox((0, 0), text, font=f)
+            x0 = (W - (b[2] - b[0])) // 2 - b[0]
+            shown = text if (upto is None or ri > 0) else text[:upto]
+            if shown and not (skip_first and ri == 0):
+                td.text((x0, y - b[1]), shown, font=f, fill=T[colkey] + (255,), direction=dr)
+            if ri == 0 and upto is not None:
+                cx = x0 + (td.textlength(shown, font=f) if shown else 0) + int(H * 0.004)
+                cursor = (cx, y, cx + max(3, int(H * 0.004)), y + (b[3] - b[1]))
+            y += b[3] - b[1] + int(H * 0.03)
+        return tl, cursor
+
+    if typing:
+        first = [rows[0]]
+        layers = [text_layer(first, k) for k in range(len(rows[0][0]) + 1)]
+        # url layer = full minus first line: draw rows with first line blanked
+        url_layer, _ = text_layer(rows, skip_first=True)
+    else:
+        tl, _ = text_layer(rows)
     n = int(seconds * fps)
     ease = lambda t: 1 - (1 - t) ** 3
     for i in range(n):
@@ -229,8 +256,19 @@ def card_frames(W, H, rows, theme, seconds, fps=30):
         lg = lg0.resize((max(1, int(lg0.width * sc)), max(1, int(lg0.height * sc))), Image.LANCZOS)
         lg.putalpha(lg.split()[3].point(lambda v: int(v * a)))
         fr.alpha_composite(lg, ((W - lg.width) // 2, ly + (lg0.height - lg.height) // 2))
-        t2 = tl.copy(); t2.putalpha(t2.split()[3].point(lambda v: int(v * tt)))
-        fr.alpha_composite(t2, (0, int((1 - tt) * H * 0.02)))
+        if typing:
+            k = 0 if t < TYPE_START else min(len(rows[0][0]), int((t - TYPE_START) / TYPE_STEP) + 1)
+            lay, cur = layers[k]
+            fr.alpha_composite(lay)
+            done_t = TYPE_START + len(rows[0][0]) * TYPE_STEP
+            if cur and (t < done_t or int(t * 2.5) % 2 == 0) and t >= TYPE_START - 0.3:
+                ImageDraw.Draw(fr).rectangle(cur, fill=T["card_text"] + (255,))
+            ua = ease(min(1, max(0, (t - done_t - 0.1) / 0.5)))
+            if ua > 0:
+                u = url_layer.copy(); u.putalpha(u.split()[3].point(lambda v: int(v * ua))); fr.alpha_composite(u)
+        else:
+            t2 = tl.copy(); t2.putalpha(t2.split()[3].point(lambda v: int(v * tt)))
+            fr.alpha_composite(t2, (0, int((1 - tt) * H * 0.02)))
         fr = fr.convert("RGB")
         if out_f < 1:
             fr = Image.blend(Image.new("RGB", (W, H)), fr, out_f)
