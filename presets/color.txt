@@ -1,0 +1,4 @@
+# Colour enhancement, applied to every video (ffmpeg filters, one per line).
+# Gentle: a little more contrast and colour, slight brightening, light sharpening.
+eq=contrast=1.06:brightness=0.015:saturation=1.18:gamma=1.02
+unsharp=5:5:0.35:5:5:0
