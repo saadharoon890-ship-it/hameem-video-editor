@@ -8,8 +8,9 @@ and out_dir/feed.mp4 (1080x1350, Instagram and Facebook posts).
     python3 edit.py input.mp4 out_dir/ "name" "city" "institution"   (tags optional)
 
 Colour: presets/color.txt. Audio is never changed.
-Branding: the Hameem logo (branding/logo.png) on the whole video. 12 s after the recitation starts,
-a gold-and-navy tag with the name and city slides in, then a second tag with the institution.
+3 s intro and 4 s outro (logo, competition name, share and follow). Hameem logo on the whole video.
+12 s after the recitation starts, a bar with the name (Riq'a) and city (Nastaliq) slides in for 7 s,
+then a bar with the institution. Theme "dark" (navy) or "light" (ivory) from the website.
 """
 import os, re, shutil, subprocess, sys
 
@@ -68,8 +69,33 @@ TAG_DELAY = 12.0     # seconds after the recitation starts
 TAG1_LEN, GAP, TAG2_LEN = 7.0, 1.0, 7.0
 
 
-def build(src, out_dir, info=None):
-    """info: {"name", "city", "institution"} for the name tags (optional)."""
+INTRO_S, OUTRO_S = 3.0, 4.0
+CARD_CACHE = os.path.join(HERE, ".cards")
+
+
+def card_clip(kind, fmt, theme):
+    """Intro/outro clip for one format and theme, with a silent track. Made once, then reused."""
+    W, H = FORMATS[fmt]
+    os.makedirs(CARD_CACHE, exist_ok=True)
+    out = os.path.join(CARD_CACHE, f"{kind}-{fmt}-{theme}.mp4")
+    if os.path.exists(out):
+        return out
+    rows, secs = (branding.INTRO, INTRO_S) if kind == "intro" else (branding.OUTRO, OUTRO_S)
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+                          "-r", "30", "-i", "-", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                          "-t", f"{secs}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                          "-c:a", "aac", "-b:a", "192k", out + ".tmp.mp4"], stdin=subprocess.PIPE)
+    for fr in branding.card_frames(W, H, rows, theme, secs):
+        p.stdin.write(fr.tobytes())
+    p.stdin.close()
+    if p.wait() != 0:
+        raise RuntimeError("card render failed")
+    os.replace(out + ".tmp.mp4", out)
+    return out
+
+
+def build(src, out_dir, info=None, theme="dark"):
+    """info: {"name", "city", "institution"}. theme: "dark" (navy) or "light" (ivory)."""
     info = info or {}
     os.makedirs(out_dir, exist_ok=True)
     work = os.path.join(out_dir, "_gfx")
@@ -82,12 +108,20 @@ def build(src, out_dir, info=None):
     t2 = t1 + TAG1_LEN + GAP
     names = list(FORMATS)
     inputs = ["-i", src]
+    audio_ok = has_audio(src)
+    if not audio_ok:
+        inputs += ["-f", "lavfi", "-t", f"{dur:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
     g = [f"[0:v]{color},fps=30,format=yuv420p,split={len(names)}" + "".join(f"[s{i}]" for i in range(len(names)))]
+    asrc = "0:a:0" if audio_ok else "1:a"
+    # The voice is never changed. It is only put in the common 48 kHz stereo format so the intro and outro can join it.
+    g.append(f"[{asrc}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit={len(names)}"
+             + "".join(f"[ma{i}]" for i in range(len(names))))
 
-    def add_png(path, length=None):
-        idx = len(inputs) // 2 if all(inputs[k] != "-loop" for k in range(0)) else None
+    def add_input(path, loop_len=None):
         idx = sum(1 for a in inputs if a == "-i")
-        inputs.extend(["-loop", "1", "-framerate", "30"] + (["-t", f"{length:.2f}"] if length else []) + ["-i", path])
+        if loop_len:
+            inputs.extend(["-loop", "1", "-framerate", "30", "-t", f"{loop_len:.2f}"])
+        inputs.extend(["-i", path])
         return idx
 
     for i, n in enumerate(names):
@@ -98,40 +132,44 @@ def build(src, out_dir, info=None):
         g.append(f"[f{i}]scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos[fg{i}]")
         g.append(f"[bg{i}][fg{i}]overlay=(W-w)/2:(H-h)/2,setsar=1[c{i}]")
         cur = f"c{i}"
-        # Logo, whole video
         lx, ly = branding.logo(n, W, H, os.path.join(work, f"{n}-logo.png"))
-        li = add_png(os.path.join(work, f"{n}-logo.png"), dur)
+        li = add_input(os.path.join(work, f"{n}-logo.png"), dur)
         g.append(f"[{li}:v]format=rgba,fade=t=in:st=0.3:d=0.8:alpha=1[lg{i}]")
         g.append(f"[{cur}][lg{i}]overlay={lx}:{ly}:shortest=1[l{i}]")
         cur = f"l{i}"
         tags = []
         if info.get("name"):
-            tags.append((t1, TAG1_LEN, info["name"], info.get("city")))
+            tags.append((t1, TAG1_LEN, info["name"], info.get("city") or None, "name"))
         if info.get("institution"):
-            tags.append((t2 if tags else t1, TAG2_LEN, info["institution"], None))
-        for k, (t0, ln, a, b) in enumerate(tags):
+            tags.append((t2 if tags else t1, TAG2_LEN, info["institution"], None, "sub"))
+        for k, (t0, ln, a, b, st) in enumerate(tags):
             if t0 + 1 > dur:
                 continue
             p = os.path.join(work, f"{n}-tag{k}.png")
-            x, y, w, side = branding.tag(n, W, H, a, b, p)
-            ti = add_png(p, ln)
+            x, y, w, side = branding.tag(n, W, H, a, b, p, theme, st)
+            ti = add_input(p, ln)
             pre, ov = anim(ti, t0, ln, x, y, w, side, W)
             g.append(f"{pre}[tg{i}{k}]")
             g.append(f"[{cur}][tg{i}{k}]{ov}[t{i}{k}]")
             cur = f"t{i}{k}"
-        g.append(f"[{cur}]null[v{i}]")
-    audio_ok = has_audio(src)
+        g.append(f"[{cur}]trim=duration={dur:.3f},setpts=PTS-STARTPTS[mv{i}]")
+        g.append(f"[ma{i}]atrim=duration={dur:.3f},asetpts=PTS-STARTPTS[mab{i}]")
+        ii = add_input(card_clip("intro", n, theme))
+        oi = add_input(card_clip("outro", n, theme))
+        for tag_, idx in (("iv", ii), ("ov", oi)):
+            g.append(f"[{idx}:v]fps=30,format=yuv420p,setsar=1[{tag_}{i}]")
+        g.append(f"[{ii}:a]aformat=sample_fmts=fltp:channel_layouts=stereo[ia{i}]")
+        g.append(f"[{oi}:a]aformat=sample_fmts=fltp:channel_layouts=stereo[oa{i}]")
+        g.append(f"[iv{i}][ia{i}][mv{i}][mab{i}][ov{i}][oa{i}]concat=n=3:v=1:a=1[v{i}][a{i}]")
+    total = dur + INTRO_S + OUTRO_S
     # Keep every copy under the website's 95 MB limit, whatever the length (smaller also helps the Drive copy).
-    maxrate_k = int(min(4000, 85 * 8 * 1024 / max(dur, 1) - 200))
+    maxrate_k = int(min(4000, 85 * 8 * 1024 / max(total, 1) - 200))
     cmd = ["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(g)]
     for i, n in enumerate(names):
-        cmd += ["-map", f"[v{i}]"]
-        if audio_ok:
-            # The voice is never changed: the original sound is copied as AAC (re-packed only so every app accepts it).
-            cmd += ["-map", "0:a:0", "-c:a", "aac", "-b:a", "192k"]
-        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-maxrate", f"{maxrate_k}k",
+        cmd += ["-map", f"[v{i}]", "-map", f"[a{i}]", "-c:a", "aac", "-b:a", "192k",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-maxrate", f"{maxrate_k}k",
                 "-bufsize", f"{maxrate_k}k", "-profile:v", "high", "-movflags", "+faststart",
-                "-t", f"{dur:.3f}", os.path.join(out_dir, n + ".mp4")]
+                os.path.join(out_dir, n + ".mp4")]
     subprocess.run(cmd, check=True)
     shutil.rmtree(work, ignore_errors=True)
     return {n: os.path.join(out_dir, n + ".mp4") for n in names}
@@ -139,5 +177,6 @@ def build(src, out_dir, info=None):
 
 if __name__ == "__main__":
     info = dict(zip(["name", "city", "institution"], sys.argv[3:6]))
-    for n, p in build(sys.argv[1], sys.argv[2], info).items():
+    theme = os.environ.get("THEME", "dark")
+    for n, p in build(sys.argv[1], sys.argv[2], info, theme).items():
         print(n, os.path.getsize(p) // 1024, "KB")

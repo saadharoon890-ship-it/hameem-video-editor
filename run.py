@@ -72,7 +72,8 @@ def main():
                 download(f, src)
                 info = {"name": f.get("name"), "city": f.get("city"),
                         "institution": f.get("institution") or f.get("school")}
-                outs = edit.build(src, os.path.join(work, "out"), info)
+                theme = "dark" if int(f["id"]) % 2 else "light"  # alternate the two website themes
+                outs = edit.build(src, os.path.join(work, "out"), info, theme)
                 for name, p in outs.items():
                     with open(p, "rb") as fh:
                         data = fh.read()
