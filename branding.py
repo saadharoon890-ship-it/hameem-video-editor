@@ -10,9 +10,9 @@ URDU_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]")
 
 # Where things go for each format (fractions of the frame). Vertical keeps clear of TikTok/Reels buttons and captions.
 LAYOUT = {
-    "youtube":  {"logo_h": 0.15, "logo_xy": (0.955, 0.06), "tag_w": 0.50, "tag_h": 0.135, "tag_y": 0.80},
-    "vertical": {"logo_h": 0.085, "logo_xy": (0.93, 0.085), "tag_w": 0.84, "tag_h": 0.095, "tag_y": 0.62},
-    "feed":     {"logo_h": 0.11, "logo_xy": (0.94, 0.05), "tag_w": 0.80, "tag_h": 0.12, "tag_y": 0.78},
+    "youtube":  {"logo_h": 0.15, "logo_xy": (0.955, 0.06), "tag_w": 0.40, "tag_h": 0.135, "tag_y": 0.80},
+    "vertical": {"logo_h": 0.085, "logo_xy": (0.93, 0.085), "tag_w": 0.78, "tag_h": 0.095, "tag_y": 0.62},
+    "feed":     {"logo_h": 0.11, "logo_xy": (0.94, 0.05), "tag_w": 0.74, "tag_h": 0.12, "tag_y": 0.78},
 }
 
 
@@ -93,20 +93,7 @@ def tag(fmt, W, H, line1, line2, out):
         if total <= h * s * 0.80 or scale < 0.4:
             break
         scale -= 0.05
-    content_w = max(b[2] - b[0] for *_, b in fitted)
-    # Shrink the bar to the text, but keep it at least 55% of its full width.
-    new_w = max(int(w * s * 0.55), content_w + pad + int(h * s * 0.3))
-    if new_w < w * s:
-        cut = w * s - new_w
-        img = img.crop((cut, 0, w * s, h * s)) if rtl else img.crop((0, 0, new_w, h * s))
-        # redraw the rounded edge on the cut side
-        base = Image.new("RGBA", img.size, (0, 0, 0, 0)); bd = ImageDraw.Draw(base)
-        bd.rounded_rectangle((0, 0, img.width - 1, h * s - 1), r, fill=(255, 255, 255, 255))
-        m = base.split()[3]
-        img.putalpha(Image.composite(img.split()[3], Image.new("L", img.size, 0), m))
-        d = ImageDraw.Draw(img)
-        d.rounded_rectangle((0, 0, img.width - 1, h * s - 1), r, outline=GOLD + (255,), width=max(2, s * 2))
-        w = img.width // s
+    # Every bar is the same size and look on every video; only the text changes.
     W_s = img.width
     y = (h * s - total) // 2
     for text, col, f, dr, box in fitted:
